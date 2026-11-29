@@ -14,6 +14,9 @@ import threading
 from collections import OrderedDict
 
 from src.explain.narration import Narration, parse_narration, print_narration
+from src.obs import logsetup
+
+_log = logsetup.get_logger(__name__)
 
 DEFAULT_MAX_ENTRIES = 10_000
 
@@ -37,14 +40,26 @@ class ExplanationCache:
         with self._lock:
             text = self._data.get(h)
             if text is None:
+                try:
+                    _log.debug("cache lookup", extra={"step": "cache_get", "hit": False})
+                except Exception:
+                    pass
                 return None
             self._data.move_to_end(h)
         parsed = parse_narration(text)
         if parsed.ok:
+            try:
+                _log.debug("cache lookup", extra={"step": "cache_get", "hit": True})
+            except Exception:
+                pass
             return parsed.narration
         with self._lock:
             if self._data.get(h) == text:
                 del self._data[h]
+        try:
+            _log.debug("cache lookup", extra={"step": "cache_get", "hit": False})
+        except Exception:
+            pass
         return None
 
     def put(self, h: str, n: Narration) -> None:
@@ -62,6 +77,11 @@ class ExplanationCache:
             self._data.move_to_end(h)
             while len(self._data) > self.max_entries:
                 self._data.popitem(last=False)
+            size = len(self._data)
+        try:
+            _log.debug("cache store", extra={"step": "cache_put", "size": size})
+        except Exception:
+            pass
 
     def __len__(self) -> int:
         with self._lock:

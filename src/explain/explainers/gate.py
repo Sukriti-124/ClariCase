@@ -26,6 +26,9 @@ import numpy as np
 from src.ensemble.gate import PROB_FEATURES
 from src.explain.explainers import error_reason
 from src.explain.record import Absent, Driver, Section, make_section
+from src.obs import logsetup
+
+_log = logsetup.get_logger(__name__)
 
 __all__ = ["explain_gate", "feature_groups", "EXACT_TOL", "REASON_NO_REFERENCE",
            "REASON_NO_THRESHOLD", "UNIT_LOG_ODDS", "UNIT_ABLATION",
@@ -198,6 +201,11 @@ def explain_gate(gate_est: Any, gate_kind: str, feature_names: Sequence[str],
     ``shap_module`` replaces the lazy ``import shap`` (tests inject a fake).
     """
     try:
+        _log.debug("explaining gate",
+                   extra={"step": "explain_gate", "gate_kind": str(gate_kind)})
+    except Exception:
+        pass
+    try:
         fields = _gate_fields(gate_kind, score, threshold)
     except Exception as exc:                 # unusable score/threshold
         return make_section(NAME, status="error", reason=error_reason(exc),
@@ -214,6 +222,11 @@ def explain_gate(gate_est: Any, gate_kind: str, feature_names: Sequence[str],
         if gate_kind == "logreg":
             contribs, constant, residual = _linear(gate_est, x, groups)
             method = "exact" if residual <= EXACT_TOL else "approximate"
+            try:
+                _log.debug("explained gate",
+                           extra={"step": "explain_gate", "technique": "linear"})
+            except Exception:
+                pass
             return _section("ok", "linear", fields, drivers=_drivers(contribs),
                             method=method, constant=constant, residual=residual)
 
@@ -222,6 +235,11 @@ def explain_gate(gate_est: Any, gate_kind: str, feature_names: Sequence[str],
             got = _shap(shap_mod, gate_est, x, groups)
             if got is not None:
                 contribs, constant, residual = got
+                try:
+                    _log.debug("explained gate",
+                               extra={"step": "explain_gate", "technique": "shap"})
+                except Exception:
+                    pass
                 return _section("ok", "shap", fields, drivers=_drivers(contribs),
                                 constant=constant, residual=residual)
 
@@ -232,6 +250,11 @@ def explain_gate(gate_est: Any, gate_kind: str, feature_names: Sequence[str],
             raise ValueError(f"gate_reference_values has {ref.size} entries, "
                              f"want {len(names)} (one per feature)")
         contribs = _ablation(gate_est, x, ref, groups)
+        try:
+            _log.debug("explained gate",
+                       extra={"step": "explain_gate", "technique": "ablation"})
+        except Exception:
+            pass
         return _section("ok", "ablation", fields, drivers=_drivers(contribs))
     except Exception as exc:
         return _section("error", technique, fields, reason=error_reason(exc))

@@ -63,7 +63,7 @@ def test_failure_timeout():
 
 
 def test_no_api_key_and_invalid_config_skip_backend():
-    _, out = _narrate(_cfg(backend="openai_compat", api_key=""))
+    _, out = _narrate(_cfg(backend="groq", api_key=""))
     assert out.explanation.fallback_reason == "no_api_key" and out.backend_calls == 0
     _, out = _narrate(_cfg(enabled=False))
     assert out.explanation.fallback_reason == "invalid_config" and out.backend_calls == 0

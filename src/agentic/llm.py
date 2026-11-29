@@ -29,6 +29,13 @@ from pathlib import Path
 from typing import Callable, Protocol, Sequence
 
 from src.agentic import config as C
+from src.obs import logsetup
+
+#: Module logger, a child of the shared ``claricase`` logger (Req 5.1). Obtained
+#: at import with no side effects; handlers are attached only when the app calls
+#: ``logsetup.configure()``. Used purely for additive instrumentation here: the
+#: LLM backends' behaviour, return values, and signatures are unchanged.
+_log = logsetup.get_logger(__name__)
 
 
 @dataclass
@@ -88,6 +95,32 @@ class PromptCache:
         if self._con is None:
             return 0
         return self._con.execute("SELECT COUNT(*) FROM answers").fetchone()[0]
+
+
+def _log_llm_call(model: str, *, cached: bool | None, duration_ms: int,
+                  exc: BaseException | None = None) -> None:
+    """Emit one ``llm_call`` log line, never raising into the caller (Req 5.1,
+    7.1, 9.1).
+
+    Records only the model name, cache hit/miss, and latency, plus the exception
+    *type* on failure. It never logs the prompt body or the API key (Property 3,
+    Req 6.3): neither is passed in, so neither can leak. ``cached`` is ``None``
+    at the backend layer, which has no cache; the chooser passes the real
+    hit/miss. All logging is guarded so a logging fault cannot disturb the LLM
+    path.
+    """
+    try:
+        fields: dict[str, object] = {"model": model, "duration_ms": duration_ms}
+        if cached is not None:
+            fields["cache_hit"] = cached
+        if exc is None:
+            _log.info("llm_call complete", extra={"step": "llm_call", **fields})
+        else:
+            fields["exc_type"] = type(exc).__name__
+            _log.error("llm_call failed", exc_info=True,
+                       extra={"step": "llm_call", **fields})
+    except Exception:
+        pass
 
 
 def parse_choice(raw: str, candidates: Sequence[str]) -> tuple[str, bool]:
@@ -175,8 +208,18 @@ class MockBackend:
             self._sleep(self.delay_s)
 
     def complete(self, prompt: str) -> str:
-        self._wait()
-        return self._choose(prompt)
+        t0 = time.perf_counter()
+        try:
+            self._wait()
+            out = self._choose(prompt)
+        except Exception as exc:
+            _log_llm_call(self.model, cached=None,
+                          duration_ms=int((time.perf_counter() - t0) * 1000),
+                          exc=exc)
+            raise
+        _log_llm_call(self.model, cached=None,
+                      duration_ms=int((time.perf_counter() - t0) * 1000))
+        return out
 
     def _choose(self, prompt: str) -> str:
         body = prompt.lower()
@@ -195,6 +238,21 @@ class MockBackend:
 
     def complete_text(self, prompt: str, *, max_tokens: int,
                       deadline: float | None = None) -> str:
+        t0 = time.perf_counter()
+        try:
+            out = self._complete_text(prompt, max_tokens=max_tokens,
+                                      deadline=deadline)
+        except Exception as exc:
+            _log_llm_call(self.model, cached=None,
+                          duration_ms=int((time.perf_counter() - t0) * 1000),
+                          exc=exc)
+            raise
+        _log_llm_call(self.model, cached=None,
+                      duration_ms=int((time.perf_counter() - t0) * 1000))
+        return out
+
+    def _complete_text(self, prompt: str, *, max_tokens: int,
+                       deadline: float | None = None) -> str:
         self._wait()
         if self.mode == "choice":
             return self._choose(prompt)
@@ -294,7 +352,17 @@ class OpenAICompatBackend:
             "model": self.model, "temperature": 0, "max_tokens": 16,
             "messages": [{"role": "user", "content": prompt}],
         }
-        return self._chat(payload, None).strip()
+        t0 = time.perf_counter()
+        try:
+            out = self._chat(payload, None).strip()
+        except Exception as exc:
+            _log_llm_call(self.model, cached=None,
+                          duration_ms=int((time.perf_counter() - t0) * 1000),
+                          exc=exc)
+            raise
+        _log_llm_call(self.model, cached=None,
+                      duration_ms=int((time.perf_counter() - t0) * 1000))
+        return out
 
     def complete_text(self, prompt: str, *, max_tokens: int,
                       deadline: float | None = None) -> str:
@@ -305,10 +373,23 @@ class OpenAICompatBackend:
             "model": self.model, "temperature": 0, "max_tokens": max_tokens,
             "messages": [{"role": "user", "content": prompt}],
         }
+        t0 = time.perf_counter()
         try:
-            return self._chat(payload, deadline)
+            out = self._chat(payload, deadline)
         except httpx.TimeoutException as e:
-            raise TimeoutError(str(e) or "request timed out") from e
+            exc = TimeoutError(str(e) or "request timed out")
+            _log_llm_call(self.model, cached=None,
+                          duration_ms=int((time.perf_counter() - t0) * 1000),
+                          exc=exc)
+            raise exc from e
+        except Exception as exc:
+            _log_llm_call(self.model, cached=None,
+                          duration_ms=int((time.perf_counter() - t0) * 1000),
+                          exc=exc)
+            raise
+        _log_llm_call(self.model, cached=None,
+                      duration_ms=int((time.perf_counter() - t0) * 1000))
+        return out
 
 
 def get_backend(name: str | None = None, **kw) -> Backend:
@@ -339,8 +420,13 @@ class Chooser:
             raw = self.backend.complete(prompt)
             self.cache.put(self.backend.model, prompt, raw)
         picked, parsed = parse_choice(raw, candidates)
+        latency_ms = int((time.perf_counter() - t0) * 1000)
+        # Record the resolved cache hit/miss and end-to-end latency for this
+        # choose() call; the prompt body and key are never passed in (Req 5.1,
+        # 6.3). Guarded so logging cannot disturb the chooser path (Req 9.1).
+        _log_llm_call(self.backend.model, cached=cached, duration_ms=latency_ms)
         return Choice(candidate=picked, parsed=parsed, raw=raw, cached=cached,
-                      latency_ms=int((time.perf_counter() - t0) * 1000))
+                      latency_ms=latency_ms)
 
     def choose_many(self, prompts: Sequence[str],
                     candidates: Sequence[Sequence[str]],

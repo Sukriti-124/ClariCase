@@ -19,6 +19,9 @@ import numpy as np
 from src.ensemble.stack import stack_features
 from src.explain.explainers import NOMINAL, skipped_section
 from src.explain.record import Driver, Section, make_section
+from src.obs import logsetup
+
+_log = logsetup.get_logger(__name__)
 
 __all__ = ["explain_stacker", "EXACT_TOL", "REASON_NO_STACKER"]
 
@@ -74,6 +77,10 @@ def explain_stacker(stacker: Any, models: Sequence[str], teams: Sequence[str],
     ``teams``. ``p_raw`` is the stacker output before label-shift correction
     and ``p_adj`` after it (used only when ``prior_active``).
     """
+    try:
+        _log.debug("explaining stacker", extra={"step": "explain_stacker"})
+    except Exception:
+        pass
     if not uses_stacker or stacker is None:
         return skipped_section(NAME, REASON_NO_STACKER)
     teams = list(teams)
@@ -158,5 +165,11 @@ def explain_stacker(stacker: Any, models: Sequence[str], teams: Sequence[str],
             top_before=top_before, top_after=top_after,
             shift_changed_top=bool(top_before != top_after and top_after == chosen_team))
 
+    try:
+        _log.debug("explained stacker",
+                   extra={"step": "explain_stacker", "method": method,
+                          "case": case, "driver_count": len(drivers)})
+    except Exception:
+        pass
     return make_section(NAME, status="ok", method=method,
                         technique=NOMINAL[NAME][1], drivers=drivers, details=details)

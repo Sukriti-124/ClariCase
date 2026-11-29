@@ -34,6 +34,9 @@ from src.explain.record import (SECTION_NAMES, DecisionRecord,
                                 canonical_json, make_section)
 from src.explain.text import (derivable_ngram, derivable_sentence, driver_text,
                               norm, strip_prefix)
+from src.obs import logsetup
+
+_log = logsetup.get_logger(__name__)
 
 __all__ = ["BuildError", "BuildFailure", "RoutingRuleError", "STREAMLIT_RUN",
            "build_record", "build_failure", "check_outcome_matches",
@@ -282,6 +285,11 @@ def build_record(*, request_id: str, serving_path: ServingPath,
     when omitted. ``vectorizers`` maps ``improved_model_1`` /
     ``baseline_model_2`` to the vectorizer their n-grams came from.
     """
+    try:
+        _log.debug("building decision record",
+                   extra={"step": "build_record", "serving_path": serving_path})
+    except Exception:
+        pass
     if serving_path not in ("streamlit", "platform"):
         raise BuildError("invalid_input", f"unknown serving path {serving_path!r}")
     try:
@@ -306,4 +314,10 @@ def build_record(*, request_id: str, serving_path: ServingPath,
     if masked_text is None and raw_text is not None:
         masked_text = mask(raw_text)
     check_no_raw_text(record, raw_text, masked_text, vectorizers)
+    try:
+        _log.debug("built decision record",
+                   extra={"step": "build_record", "serving_path": serving_path,
+                          "section_count": len(record.sections)})
+    except Exception:
+        pass
     return record

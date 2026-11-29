@@ -10,7 +10,11 @@ from __future__ import annotations
 
 from typing import Any
 
+from src.obs import logsetup
+
 from .record import Outcome, make_section
+
+_log = logsetup.get_logger(__name__)
 
 TRACE_PRIMARY_ONLY = "primary-only"
 MAX_TOP_ISSUES = 3
@@ -54,6 +58,10 @@ def record_from_trace(results: dict, names: dict | None = None) -> dict:
     first three issues of the issues stage are recorded (``Outcome`` holds at
     most three).
     """
+    try:
+        _log.debug("adapting trace to record", extra={"step": "adapt_trace"})
+    except Exception:
+        pass
     names = names or {}
     stages = results["stages"]
     d = _trace_decision(stages)
@@ -82,4 +90,12 @@ def record_from_trace(results: dict, names: dict | None = None) -> dict:
                        primary_score=d["score"])
     routing = make_section("routing", status="ok", method="exact",
                            technique="rules", details=details)
+    try:
+        _log.debug(
+            "adapted trace to record",
+            extra={"step": "adapt_trace", "route": route,
+                   "top_issue_count": len(top_issues)},
+        )
+    except Exception:
+        pass
     return {"outcome": outcome, "sections": {"routing": routing}}

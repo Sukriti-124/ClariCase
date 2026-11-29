@@ -15,10 +15,13 @@ The occlusion settings for the IM2_Explainer are deliberately kept out of
 
 from __future__ import annotations
 
+import logging
 import math
 import os
 from dataclasses import dataclass, field
 from typing import Any, Callable, ClassVar, Literal, Mapping
+
+from src.obs import logsetup
 
 MAX_RETRIES = 5                    # retry limit (Req 11.12); constant, no env variable
 PLATFORM_DEADLINE_S = 110.0        # Narrator_Deadline on the Platform (Req 11.14)
@@ -28,7 +31,7 @@ STREAMLIT_DEADLINE_PAD_S = 3.0     # Streamlit Narrator_Deadline = timeout_s + 3
 # uses this same constant; it lives here so config has no import on narrator.
 PROMPT_VERSION = "explain-v1"
 
-BACKENDS = ("openai_compat", "mock")
+BACKENDS = ("groq", "mock")
 AUDIENCES = ("consumer", "agent")
 MOCK_MODES = ("faithful", "unfaithful", "failure_parse", "failure_timeout")
 
@@ -48,7 +51,7 @@ VARIABLES: dict[str, str] = {
 }
 
 DEFAULTS: dict[str, Any] = {
-    "backend": "openai_compat",
+    "backend": "groq",
     "base_url": "https://api.groq.com/openai/v1",
     "api_key": "",
     "model": "llama-3.3-70b-versatile",
@@ -150,7 +153,7 @@ def _parse_number(raw: str) -> float | None:
 
 
 def _parse_backend(raw: str) -> tuple[Any, str | None]:
-    return (raw, None) if raw in BACKENDS else (None, "must be openai_compat or mock")
+    return (raw, None) if raw in BACKENDS else (None, "must be groq or mock")
 
 
 def _parse_timeout(raw: str) -> tuple[Any, str | None]:
@@ -241,21 +244,26 @@ def load_config(environ: Mapping[str, str] | None = None,
         else:
             values[setting] = value
 
-    if values["backend"] == "openai_compat" and not values["api_key"] \
+    if values["backend"] == "groq" and not values["api_key"] \
             and not any(s == "backend" for s, _ in invalid):
-        invalid.append(("api_key", "required when backend is openai_compat"))
+        invalid.append(("api_key", "required when backend is groq"))
 
     return NarratorConfig(**values, sources=sources,
                           enabled=not invalid, invalid=tuple(invalid))
 
 
-def log_startup(cfg: NarratorConfig, log) -> None:
-    """Log the resolved settings and their sources (Req 19.4, 19.7).
+def log_startup(cfg: NarratorConfig, log: logging.Logger | None = None) -> None:
+    """Log the resolved settings and their sources (Req 19.4, 19.7, 6.3).
 
     ``log`` is a ``logging.Logger`` (or anything with ``info`` and
-    ``warning``). The API key and Agent_Token values are never logged; only
-    whether they are configured and where they came from.
+    ``warning``). When it is omitted the lines are routed through the shared
+    pipeline logger (``logsetup.get_logger(__name__)``) so startup settings land
+    in the same log files as the rest of the pipeline (Req 6.3). The API key and
+    Agent_Token values are never logged; only whether they are configured and
+    where they came from (Req 6.3, Property 3).
     """
+    if log is None:
+        log = logsetup.get_logger(__name__)
     log.info(
         "narrator config: backend=%s (%s) base_url=%s (%s) model=%s (%s) timeout_s=%s (%s)",
         cfg.backend, cfg.sources.get("backend", "default"),

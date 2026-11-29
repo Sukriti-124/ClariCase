@@ -14,6 +14,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from src.app.pii import mask
+from src.obs import logsetup
+
+# Child of the shared ``claricase`` logger (Req 1.4). Obtained at import without
+# side effects: ``get_logger`` only names a logger, it never attaches handlers,
+# so importing this module can never trigger logging configuration or a circular
+# import. Shared by every store operation in this module.
+_log = logsetup.get_logger(__name__)
 
 TABLE = "complaints"
 LOCAL_DB = Path(__file__).resolve().parents[2] / "data" / "app" / "complaints.db"
@@ -106,22 +113,81 @@ class SupabaseStore:
         self.client = create_client(url, key)
 
     def add(self, record: dict) -> None:
-        self.client.table(TABLE).insert(record).execute()
+        # Log the operation and outcome without logging the record contents or
+        # any secret (Req 3.5, 7.2, 7.3, Property 3). On failure the store type
+        # and the returned error message are logged (this captures the Supabase
+        # permission-denied message) before re-raising the original exception.
+        try:
+            self.client.table(TABLE).insert(record).execute()
+        except Exception as exc:
+            _log.error(
+                "SupabaseStore.add failed",
+                exc_info=True,
+                extra={"step": "store_add", "store": "SupabaseStore",
+                       "rows": 1, "error": str(exc)},
+            )
+            raise
+        _log.info(
+            "SupabaseStore.add succeeded",
+            extra={"step": "store_add", "store": "SupabaseStore", "rows": 1},
+        )
 
     def add_many(self, records: list[dict]) -> None:
         # One request, so the batch is saved whole or not at all.
-        if records:
-            self.client.table(TABLE).insert(records).execute()
+        count = len(records)
+        try:
+            if records:
+                self.client.table(TABLE).insert(records).execute()
+        except Exception as exc:
+            _log.error(
+                "SupabaseStore.add_many failed",
+                exc_info=True,
+                extra={"step": "store_add_many", "store": "SupabaseStore",
+                       "rows": count, "error": str(exc)},
+            )
+            raise
+        _log.info(
+            "SupabaseStore.add_many succeeded",
+            extra={"step": "store_add_many", "store": "SupabaseStore",
+                   "rows": count},
+        )
 
     def get(self, tracking_id: str) -> dict | None:
-        rows = (self.client.table(TABLE).select("*")
-                .eq("tracking_id", tracking_id).limit(1).execute().data)
+        try:
+            rows = (self.client.table(TABLE).select("*")
+                    .eq("tracking_id", tracking_id).limit(1).execute().data)
+        except Exception as exc:
+            _log.error(
+                "SupabaseStore.get failed",
+                exc_info=True,
+                extra={"step": "store_get", "store": "SupabaseStore",
+                       "error": str(exc)},
+            )
+            raise
+        _log.info(
+            "SupabaseStore.get succeeded",
+            extra={"step": "store_get", "store": "SupabaseStore",
+                   "rows": len(rows)},
+        )
         return rows[0] if rows else None
 
     def update(self, tracking_id: str, fields: dict) -> None:
         _check_fields(fields)
-        (self.client.table(TABLE).update(fields)
-         .eq("tracking_id", tracking_id).execute())
+        try:
+            (self.client.table(TABLE).update(fields)
+             .eq("tracking_id", tracking_id).execute())
+        except Exception as exc:
+            _log.error(
+                "SupabaseStore.update failed",
+                exc_info=True,
+                extra={"step": "store_update", "store": "SupabaseStore",
+                       "error": str(exc)},
+            )
+            raise
+        _log.info(
+            "SupabaseStore.update succeeded",
+            extra={"step": "store_update", "store": "SupabaseStore"},
+        )
 
     def assign(self, tracking_id: str, team_id: str, team_name: str,
                note: str | None = None) -> dict:
@@ -129,8 +195,21 @@ class SupabaseStore:
         if row is None:
             raise KeyError(tracking_id)
         fields = assignment_fields(row, team_id, team_name, note)
-        (self.client.table(TABLE).update(fields)
-         .eq("tracking_id", tracking_id).execute())
+        try:
+            (self.client.table(TABLE).update(fields)
+             .eq("tracking_id", tracking_id).execute())
+        except Exception as exc:
+            _log.error(
+                "SupabaseStore.assign failed",
+                exc_info=True,
+                extra={"step": "store_assign", "store": "SupabaseStore",
+                       "error": str(exc)},
+            )
+            raise
+        _log.info(
+            "SupabaseStore.assign succeeded",
+            extra={"step": "store_assign", "store": "SupabaseStore"},
+        )
         return {**row, **fields}
 
     def fetch_recent(self, limit: int = DASHBOARD_MAX_ROWS) -> list[dict]:
@@ -144,15 +223,29 @@ class SupabaseStore:
     def _fetch(self, columns: list[str], limit: int) -> list[dict]:
         rows: list[dict] = []
         cols = ", ".join(columns)
-        while len(rows) < limit:
-            start = len(rows)
-            end = min(start + PAGE_SIZE, limit) - 1      # inclusive
-            page = (self.client.table(TABLE).select(cols)
-                    .order("submitted_at", desc=True)
-                    .range(start, end).execute().data)
-            rows.extend(page)
-            if len(page) < end - start + 1:               # last page
-                break
+        try:
+            while len(rows) < limit:
+                start = len(rows)
+                end = min(start + PAGE_SIZE, limit) - 1      # inclusive
+                page = (self.client.table(TABLE).select(cols)
+                        .order("submitted_at", desc=True)
+                        .range(start, end).execute().data)
+                rows.extend(page)
+                if len(page) < end - start + 1:               # last page
+                    break
+        except Exception as exc:
+            _log.error(
+                "SupabaseStore._fetch failed",
+                exc_info=True,
+                extra={"step": "store_fetch", "store": "SupabaseStore",
+                       "rows": len(rows), "error": str(exc)},
+            )
+            raise
+        _log.info(
+            "SupabaseStore._fetch succeeded",
+            extra={"step": "store_fetch", "store": "SupabaseStore",
+                   "rows": len(rows)},
+        )
         return rows
 
 
@@ -190,22 +283,68 @@ class LocalStore:
         return con
 
     def add(self, record: dict) -> None:
-        with self._connect() as con:
-            con.execute(f"INSERT INTO {TABLE} ({', '.join(COLUMNS)}) "
-                        f"VALUES ({', '.join('?' * len(COLUMNS))})",
-                        [record[c] for c in COLUMNS])
+        # Mirror the SupabaseStore operation logging so local mode is traceable
+        # too (Req 3.5, 7.2). Log the operation and outcome without logging the
+        # record contents; on failure the store type and error message are
+        # logged before re-raising the original exception.
+        try:
+            with self._connect() as con:
+                con.execute(f"INSERT INTO {TABLE} ({', '.join(COLUMNS)}) "
+                            f"VALUES ({', '.join('?' * len(COLUMNS))})",
+                            [record[c] for c in COLUMNS])
+        except Exception as exc:
+            _log.error(
+                "LocalStore.add failed",
+                exc_info=True,
+                extra={"step": "store_add", "store": "LocalStore",
+                       "rows": 1, "error": str(exc)},
+            )
+            raise
+        _log.info(
+            "LocalStore.add succeeded",
+            extra={"step": "store_add", "store": "LocalStore", "rows": 1},
+        )
 
     def add_many(self, records: list[dict]) -> None:
         # One transaction, so the batch is saved whole or not at all.
-        with self._connect() as con:
-            con.executemany(f"INSERT INTO {TABLE} ({', '.join(COLUMNS)}) "
-                            f"VALUES ({', '.join('?' * len(COLUMNS))})",
-                            [[r[c] for c in COLUMNS] for r in records])
+        count = len(records)
+        try:
+            with self._connect() as con:
+                con.executemany(f"INSERT INTO {TABLE} ({', '.join(COLUMNS)}) "
+                                f"VALUES ({', '.join('?' * len(COLUMNS))})",
+                                [[r[c] for c in COLUMNS] for r in records])
+        except Exception as exc:
+            _log.error(
+                "LocalStore.add_many failed",
+                exc_info=True,
+                extra={"step": "store_add_many", "store": "LocalStore",
+                       "rows": count, "error": str(exc)},
+            )
+            raise
+        _log.info(
+            "LocalStore.add_many succeeded",
+            extra={"step": "store_add_many", "store": "LocalStore",
+                   "rows": count},
+        )
 
     def get(self, tracking_id: str) -> dict | None:
-        with self._connect() as con:
-            row = con.execute(f"SELECT * FROM {TABLE} WHERE tracking_id = ?",
-                              (tracking_id,)).fetchone()
+        try:
+            with self._connect() as con:
+                row = con.execute(f"SELECT * FROM {TABLE} WHERE tracking_id = ?",
+                                  (tracking_id,)).fetchone()
+        except Exception as exc:
+            _log.error(
+                "LocalStore.get failed",
+                exc_info=True,
+                extra={"step": "store_get", "store": "LocalStore",
+                       "error": str(exc)},
+            )
+            raise
+        _log.info(
+            "LocalStore.get succeeded",
+            extra={"step": "store_get", "store": "LocalStore",
+                   "rows": 1 if row else 0},
+        )
         if not row:
             return None
         record = dict(row)
@@ -223,10 +362,23 @@ class LocalStore:
         names = [c for c in JSON_COLUMNS if c in fields]
         values = [None if fields[c] is None else json.dumps(fields[c])
                   for c in names]
-        with self._connect() as con:
-            con.execute(f"UPDATE {TABLE} SET "
-                        f"{', '.join(f'{c} = ?' for c in names)} "
-                        f"WHERE tracking_id = ?", [*values, tracking_id])
+        try:
+            with self._connect() as con:
+                con.execute(f"UPDATE {TABLE} SET "
+                            f"{', '.join(f'{c} = ?' for c in names)} "
+                            f"WHERE tracking_id = ?", [*values, tracking_id])
+        except Exception as exc:
+            _log.error(
+                "LocalStore.update failed",
+                exc_info=True,
+                extra={"step": "store_update", "store": "LocalStore",
+                       "error": str(exc)},
+            )
+            raise
+        _log.info(
+            "LocalStore.update succeeded",
+            extra={"step": "store_update", "store": "LocalStore"},
+        )
 
     def assign(self, tracking_id: str, team_id: str, team_name: str,
                note: str | None = None) -> dict:
@@ -234,26 +386,53 @@ class LocalStore:
         if row is None:
             raise KeyError(tracking_id)
         fields = assignment_fields(row, team_id, team_name, note)
-        with self._connect() as con:
-            con.execute(f"UPDATE {TABLE} SET "
-                        f"{', '.join(f'{c} = ?' for c in fields)} "
-                        f"WHERE tracking_id = ?",
-                        [*fields.values(), tracking_id])
+        try:
+            with self._connect() as con:
+                con.execute(f"UPDATE {TABLE} SET "
+                            f"{', '.join(f'{c} = ?' for c in fields)} "
+                            f"WHERE tracking_id = ?",
+                            [*fields.values(), tracking_id])
+        except Exception as exc:
+            _log.error(
+                "LocalStore.assign failed",
+                exc_info=True,
+                extra={"step": "store_assign", "store": "LocalStore",
+                       "error": str(exc)},
+            )
+            raise
+        _log.info(
+            "LocalStore.assign succeeded",
+            extra={"step": "store_assign", "store": "LocalStore"},
+        )
         return {**row, **fields}
 
     def fetch_recent(self, limit: int = DASHBOARD_MAX_ROWS) -> list[dict]:
         """Newest complaints first, for the admin dashboard."""
         cols = DASHBOARD_COLUMNS + REVIEW_COLUMNS
-        with self._connect() as con:
-            rows = con.execute(
-                f"SELECT {', '.join(cols)} FROM {TABLE} "
-                f"ORDER BY submitted_at DESC LIMIT ?", (limit,)).fetchall()
+        try:
+            with self._connect() as con:
+                rows = con.execute(
+                    f"SELECT {', '.join(cols)} FROM {TABLE} "
+                    f"ORDER BY submitted_at DESC LIMIT ?", (limit,)).fetchall()
+        except Exception as exc:
+            _log.error(
+                "LocalStore.fetch_recent failed",
+                exc_info=True,
+                extra={"step": "store_fetch", "store": "LocalStore",
+                       "error": str(exc)},
+            )
+            raise
         out = []
         for row in rows:
             record = dict(row)
             if record.get("explanation") is not None:
                 record["explanation"] = json.loads(record["explanation"])
             out.append(record)
+        _log.info(
+            "LocalStore.fetch_recent succeeded",
+            extra={"step": "store_fetch", "store": "LocalStore",
+                   "rows": len(out)},
+        )
         return out
 
 
@@ -261,6 +440,34 @@ def make_store(secrets) -> SupabaseStore | LocalStore:
     """Supabase when its secrets are configured, else the local SQLite file."""
     try:
         cfg = secrets["supabase"]
-        return SupabaseStore(cfg["url"], cfg["key"])
-    except (KeyError, FileNotFoundError, TypeError):
+        url, key = cfg["url"], cfg["key"]
+        # Log presence only, never the URL or key value (Req 3.5, 6.3,
+        # Property 3). ``source`` names where the credentials came from (the
+        # Streamlit secrets "supabase" section), not any value.
+        _log.info(
+            "store selected: SupabaseStore",
+            extra={
+                "store": "SupabaseStore",
+                "reason": "supabase secrets configured",
+                "source": "st.secrets[supabase]",
+                "supabase_url_present": bool(url),
+                "supabase_key_present": bool(key),
+            },
+        )
+        return SupabaseStore(url, key)
+    except (KeyError, FileNotFoundError, TypeError) as exc:
+        # Fell back to the local SQLite store because the Supabase secrets were
+        # absent or malformed. Record why without logging any value (Req 3.5,
+        # 6.3, Property 3): ``type(exc).__name__`` names the failure (for
+        # example a missing key) without exposing the secrets mapping contents.
+        _log.info(
+            "store selected: LocalStore",
+            extra={
+                "store": "LocalStore",
+                "reason": f"supabase secrets unavailable ({type(exc).__name__})",
+                "source": "st.secrets[supabase]",
+                "supabase_url_present": False,
+                "supabase_key_present": False,
+            },
+        )
         return LocalStore()

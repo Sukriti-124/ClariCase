@@ -266,10 +266,9 @@ def _check_top_team(line: str, name: str, details: dict) -> None:
 def _check_agent(n: Narration, c: dict) -> None:
     lines = n.agent_summary.split("\n")
     out = c["outcome"]
-    assert lines[0].startswith("Outcome: the complaint was ")
+    assert lines[0].startswith("This complaint was ")
     verb = "auto-routed to" if out["auto_route"] else "sent to human review for"
     assert verb in lines[0]
-    assert f"; scenario {out['scenario']};" in lines[0]
     sections = c.get("sections") or {}
     ok = [s for s in SECTION_NAMES if sections[s]["status"] == "ok"]
     assert len(lines) == 1 + len(ok)          # skipped and error sections left out

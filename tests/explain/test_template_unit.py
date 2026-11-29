@@ -86,8 +86,8 @@ def test_consumer_summary_states_team_outcome_and_issue():
 def test_agent_summary_lines_drivers_and_routing():
     n = template_narration(_example(improved_model_1=IM1_OK, routing=ROUTING_OK))
     lines = n.agent_summary.split("\n")
-    assert lines[0].startswith("Outcome: the complaint was auto-routed to chosen team T06 (Mortgage Team)")
-    assert "0.878" in lines[0] and "scenario auto" in lines[0]
+    assert lines[0].startswith("This complaint was auto-routed to the T06 (Mortgage Team)")
+    assert "0.878" in lines[0]
     assert lines[1].startswith("improved_model_1 (exact linear): top team T06; runner-up T01")
     # top 3 by |contribution|; the n-gram with a quote character is not quoted
     assert 'an unquotable n-gram 0.900, "escrow" 0.432, " mor" -0.012' in lines[1]

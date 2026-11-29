@@ -11,6 +11,10 @@ from __future__ import annotations
 import html
 import re
 
+from src.obs import logsetup
+
+_log = logsetup.get_logger(__name__)
+
 _MASKED = re.compile(r"\b(?:X{2,}(?:/X{2,})*)\b")
 
 
@@ -43,6 +47,19 @@ def _plain(segment: str) -> str:
 
 
 def highlight(text: str, phrases: list[str]) -> str:
+    # Count-only DEBUG line: how many of the supplied phrases actually matched
+    # and were highlighted. Never logs the phrases themselves or any text
+    # (Req 6.1, 10.4) — only the integer count.
+    try:
+        highlighted = sum(
+            1
+            for p in phrases
+            if (pat := _pattern(p)) is not None and pat.search(text) is not None
+        )
+        _log.debug("highlighted phrases", extra={"phrase_count": highlighted})
+    except Exception:
+        pass
+
     out, pos = [], 0
     for start, end in _spans(text, phrases):
         out.append(_plain(text[pos:start]))

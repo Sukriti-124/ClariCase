@@ -18,6 +18,9 @@ from src.ensemble.knn import vote
 from src.ensemble.probs import TEAMS
 from src.explain.explainers import NOMINAL, skipped_section
 from src.explain.record import KNNSection, Section, make_section
+from src.obs import logsetup
+
+_log = logsetup.get_logger(__name__)
 
 __all__ = ["explain_knn", "skipped_streamlit", "skipped_no_index",
            "MAX_NEIGHBOURS", "REASON_NO_IDS", "REASON_STREAMLIT", "REASON_NO_INDEX"]
@@ -48,6 +51,10 @@ def explain_knn(sims: np.ndarray, idx: np.ndarray, team_idx: Any,
     ``served_probs`` maps team id to the knn_embed probability the
     Ensemble_API used; ``max_abs_diff_vs_served`` is ``None`` without it.
     """
+    try:
+        _log.debug("explaining knn_embed", extra={"step": "explain_knn"})
+    except Exception:
+        pass
     s = _row(sims, "sims", np.float64)
     i = _row(idx, "idx", np.int64)
     if len(s) != len(i):
@@ -84,6 +91,12 @@ def explain_knn(sims: np.ndarray, idx: np.ndarray, team_idx: Any,
         })
 
     method, technique = NOMINAL[NAME]
+    try:
+        _log.debug("explained knn_embed",
+                   extra={"step": "explain_knn", "effective_k": effective_k,
+                          "neighbour_count": len(neighbours)})
+    except Exception:
+        pass
     return make_section(NAME, status="ok", method=method, technique=technique,
                         details={"k": int(k), "n_index": int(n_index),
                                  "effective_k": effective_k,
