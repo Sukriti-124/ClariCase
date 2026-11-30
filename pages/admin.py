@@ -23,7 +23,8 @@ import streamlit as st
 
 from src.app import eda, theme
 from src.app.admin_common import (CACHE_TTL_S, check_access, get_store,
-                                  html_block, load, nav, nav_slot)
+                                  html_block, load, nav, nav_slot,
+                                  page_link)
 from src.app.theme import stat
 
 st.set_page_config(page_title="ClariCase · Admin", page_icon=":material/insights:",
@@ -252,8 +253,8 @@ with right:
 with card("queue", "Review queue",
           "Complaints below the routing threshold that nobody has assigned "
           "yet, least confident first"):
-    st.page_link("pages/review.py", label="Review and assign",
-                 icon=":material/arrow_forward:")
+    page_link("pages/review.py", label="Review and assign",
+          icon=":material/arrow_forward:")
     q = eda.review_queue(df)
     if q.empty:
         st.caption("Nothing waiting for review in this selection.")

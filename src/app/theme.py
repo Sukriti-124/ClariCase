@@ -96,6 +96,10 @@ def css(band_px: int = 300) -> str:
   .st-key-cc_nav [data-testid="stPageLink"] a[aria-current="page"] span,
   .st-key-cc_nav [data-testid="stPageLink"] a[aria-current="page"] p {{
       color: #fff; font-weight: 600; }}
+  .st-key-cc_nav .cc-navlink {{ padding: 7px 12px; border-radius: 6px;
+      color: {BAND_MUTED}; font-size: 14px; text-decoration: none; }}
+  .st-key-cc_nav .cc-navlink:hover {{ color: #fff; }}
+  .cc-navlink {{ color: {ACCENT}; font-weight: 600; text-decoration: none; }}
   .stTabs {{ position: relative; }}
   .stTabs [role="tablist"] {{ position: absolute; top: -50px; right: 0;
                               gap: 4px; z-index: 5; border: 0 !important;
