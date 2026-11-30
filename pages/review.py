@@ -6,6 +6,15 @@ them and picks the team. The model's original choice is kept alongside the
 admin's (model_team_id / model_team_name).
 """
 
+import sys
+from pathlib import Path
+
+# Streamlit Cloud can run a page without the repo root on sys.path, so make
+# `src` importable from here rather than relying on the main script.
+ROOT = str(Path(__file__).resolve().parents[1])
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
 from datetime import datetime, timezone
 
 import streamlit as st

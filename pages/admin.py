@@ -6,6 +6,15 @@ in Supabase it requires the password in secrets ([admin] password = "...");
 in local mode it opens without one.
 """
 
+import sys
+from pathlib import Path
+
+# Streamlit Cloud can run a page without the repo root on sys.path, so make
+# `src` importable from here rather than relying on the main script.
+ROOT = str(Path(__file__).resolve().parents[1])
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
 import html
 
 import altair as alt
