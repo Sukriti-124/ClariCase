@@ -46,3 +46,19 @@ data/cache/
 *.npy
 *.kv
 **/checkpoints/
+
+# ---------------------------------------------------------------- ml checkpoints
+# Training checkpoints are large binaries (adapter_model.safetensors alone is
+# ~100 MB, over GitHub's file limit) and are regenerable, so they are
+# never pushed. The runnable model artifacts under docs/metrics/ stay tracked.
+**/checkpoint-*/
+*.safetensors
+*.pt
+*.pth
+optimizer.pt
+scheduler.pt
+
+#  runtime logs
+# Application and training logs are runtime output
+logs/
+*.log

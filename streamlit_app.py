@@ -7,7 +7,6 @@ Run: streamlit run streamlit_app.py
 """
 
 import html
-import logging
 import os
 import time
 import uuid
@@ -20,9 +19,10 @@ import streamlit as st
 from src.app import bulk, theme
 from src.app.bulk import issue_name
 from src.app.highlight import highlight
-from src.app.pii import mask
+from src.app.pii import DATE_REDACTION, REDACTION, mask
 from src.app.storage import build_record, make_store, normalise_tracking_id
 from src.improved_model_1.predict import load_model, predict
+from src.obs import logsetup
 
 MIN_WORDS = bulk.MIN_WORDS
 
@@ -46,6 +46,20 @@ PHRASES_SHOWN = 5
 st.set_page_config(page_title="ClariCase", page_icon=":material/forum:",
                    layout="wide")
 
+# Initialise the shared pipeline logging exactly once per process, right after
+# the page config (Req 1.1). ``configure`` is idempotent, so Streamlit reruns
+# that re-execute this module never add duplicate handlers (Req 1.2), and it is
+# written never to raise (Req 9.1), so a logging-setup fault cannot stop the
+# app from loading.
+logsetup.configure()
+
+# Child of the shared ``claricase`` logger (Req 1.4). Defined before any
+# resource helper runs (``get_store`` is called at import below) so those
+# helpers and the existing ``log.exception`` / ``log.warning`` calls in this
+# module all land in the same shared log files. Routing through ``logsetup`` is
+# additive: it changes where the lines go, not whether they are emitted.
+log = logsetup.get_logger(__name__)
+
 # The dark band reaches this far down; cards start on it and overlap it.
 st.markdown(theme.css(band_px=330), unsafe_allow_html=True)
 
@@ -53,17 +67,44 @@ st.markdown(theme.css(band_px=330), unsafe_allow_html=True)
 # ---------------------------------------------------------------- resources
 @st.cache_resource
 def get_model():
-    return load_model()
+    # @st.cache_resource means this body runs only on a cache miss, so a log
+    # line here records an actual model load, not a cache hit (Req 3.3). The
+    # load is timed and logged additively; logging is guarded so a logging fault
+    # can never stop the model from loading (Req 9.1). ``load_model`` logs its
+    # own load too, but this line marks the load as happening here, in the app,
+    # on a cache miss.
+    start = time.perf_counter()
+    model = load_model()
+    duration_ms = int(round((time.perf_counter() - start) * 1000))
+    try:
+        log.info("model loaded (cache miss)",
+                 extra={"step": "get_model", "duration_ms": duration_ms})
+    except Exception:
+        pass
+    return model
 
 
 @st.cache_resource
 def get_store():
-    return make_store(st.secrets)
+    store = make_store(st.secrets)
+    # Record which store was resolved and whether it persists across restarts
+    # (Req 3.5). ``make_store`` already logs presence of the Supabase secrets
+    # without their values (Property 3); this line names the chosen store type.
+    # Guarded so a logging fault cannot change which store is returned (Req 9.1).
+    try:
+        log.info(
+            "store resolved",
+            extra={"step": "get_store",
+                    "store": type(store).__name__,
+                    "persistent": bool(getattr(store, "persistent", False))},
+        )
+    except Exception:
+        pass
+    return store
 
 
 store = get_store()
 
-log = logging.getLogger(__name__)
 EXPLAIN_CACHE_DB = (Path(__file__).resolve().parent / "data" / "cache"
                     / "explain" / "llm_cache.sqlite")
 AGENT_DRIVERS_SHOWN = 10
@@ -83,6 +124,29 @@ def get_explainer():
     from src.explain.config import load_config
     from src.explain.narrator import Narrator
     cfg = load_config(os.environ, _secrets())
+    # Log the narrator's resolved state: whether it is enabled, its backend and
+    # model (Req 3.6). On invalid config, log the reasons so a disabled narrator
+    # is diagnosable. ``cfg.invalid`` holds (setting, reason) pairs whose reasons
+    # never contain a value, and the API key is never logged (Req 6.3,
+    # Property 3). All guarded so a logging fault cannot stop the explainer being
+    # built (Req 9.1).
+    try:
+        log.info(
+            "explainer resolved",
+            extra={"step": "get_explainer",
+                   "enabled": cfg.enabled,
+                   "backend": cfg.backend,
+                   "model": cfg.model},
+        )
+        if cfg.invalid:
+            log.warning(
+                "narrator config invalid",
+                extra={"step": "get_explainer",
+                       "invalid": [{"setting": setting, "reason": reason}
+                                   for setting, reason in cfg.invalid]},
+            )
+    except Exception:
+        pass
     return Narrator(cfg, prompt_cache=PromptCache(EXPLAIN_CACHE_DB),
                     explanation_cache=ExplanationCache())
 
@@ -147,6 +211,16 @@ def handle_submit() -> None:
     text = st.session_state["complaint_text"].strip()
     st.session_state["complaint_text"] = ""
     if len(text.split()) < MIN_WORDS:
+        # Log that intake was skipped for being too short, recording the word
+        # count only, never the raw complaint text (Req 3.1, 6.1). Guarded so a
+        # logging fault cannot change the control flow (Req 9.1).
+        try:
+            log.info("intake skipped: too short",
+                     extra={"step": "intake",
+                            "word_count": len(text.split()),
+                            "min_words": MIN_WORDS})
+        except Exception:
+            pass
         st.session_state["submit_result"] = {"kind": "too_short"}
         return
     st.session_state["submit_result"] = None
@@ -173,23 +247,60 @@ def render_steps(placeholder, current: int) -> None:
 
 
 def process_complaint(text: str) -> dict:
+    # Set a correlation id at the very top so every downstream log line in this
+    # complaint's pipeline shares one id and can be filtered as a single trace
+    # (Req 4.1, Property 4). No tracking id exists yet here (build_record mints
+    # it later), so call with no argument to generate a stable ``req-`` id.
+    # Guarded so a logging fault can never alter the flow (Req 9.1).
+    try:
+        logsetup.new_correlation_id()
+    except Exception:
+        pass
+
+    # Log intake with a masked snippet and the redaction count only; ``text`` is
+    # already masked upstream, and only a count (never the matched values or raw
+    # text) is recorded (Req 3.1, 3.2, 6.1, Property 2/3). Guarded (Req 9.1).
+    try:
+        redactions = text.count(REDACTION) + text.count(DATE_REDACTION)
+        log.info("intake received",
+                 extra={"step": "intake",
+                        "snippet": logsetup.snippet(text),
+                        "redactions": redactions})
+    except Exception:
+        pass
+
     placeholder = st.empty()
     render_steps(placeholder, 0)
     time.sleep(STEP_PAUSE_SEC)
 
     # One model call gives both; the steps show the team, then the issue.
     render_steps(placeholder, 1)
-    prediction = predict(text, model=get_model())
+    with logsetup.log_step(log, "predict"):
+        prediction = predict(text, model=get_model())
     time.sleep(STEP_PAUSE_SEC)
 
     render_steps(placeholder, 2)
     time.sleep(STEP_PAUSE_SEC)
 
     render_steps(placeholder, 3)
-    record = build_record(text, prediction)
+    with logsetup.log_step(log, "build_record"):
+        record = build_record(text, prediction)
     try:
-        store.add(record)
+        with logsetup.log_step(log, "store_save"):
+            store.add(record)
     except Exception:
+        # Log the store failure (step, correlation id, exception type/message
+        # via exc_info) and the store type before the existing error return
+        # (Req 3.5, 7.1, 7.2, 7.3). Existing error handling is unchanged: the
+        # pipeline still returns ``{"kind": "error"}``. Guarded so a logging
+        # fault cannot mask the original failure (Req 9.1).
+        try:
+            log.error("store save failed",
+                      exc_info=True,
+                      extra={"step": "store_save",
+                             "store": type(store).__name__})
+        except Exception:
+            pass
         placeholder.empty()
         return {"kind": "error"}
     time.sleep(STEP_PAUSE_SEC)
@@ -254,26 +365,46 @@ def _explain(record: dict, prediction: dict) -> dict:
         "scenario": "primary_only",
     }
     try:
-        result = explain_streamlit(
-            request_id=str(uuid.uuid4()), raw_text=text, masked_text=text,
-            vectorizer=bundle["vectorizer"], hsvm=bundle["model"],
-            team_classes=bundle["team_classes"],
-            served_issues=[i["issue_id"] for i in issues],
-            confidence=prediction["confidence"],
-            global_threshold=bundle.get("global_threshold"),
-            outcome=outcome,
-            model_versions={"improved_model_1": prediction["model_name"]},
-            narrator=get_explainer(),
-            # Lets the privacy check confirm each cited n-gram is derivable
-            # from the masked text with the model's own vectorizer; without
-            # it a cruder fallback rejects valid drivers.
-            vectorizers={"improved_model_1": bundle["vectorizer"]})
+        # Time the explain stage as step ``explain`` (Req 3.6, 7.1). ``log_step``
+        # re-raises on error; the existing ``except`` below still catches it and
+        # keeps ``_explain`` non-raising. Logging is additive only, so a logging
+        # fault cannot change which branch runs or what is returned (Req 9.2).
+        with logsetup.log_step(log, "explain", scenario=outcome["scenario"],
+                               route=outcome["route"]):
+            result = explain_streamlit(
+                request_id=str(uuid.uuid4()), raw_text=text, masked_text=text,
+                vectorizer=bundle["vectorizer"], hsvm=bundle["model"],
+                team_classes=bundle["team_classes"],
+                served_issues=[i["issue_id"] for i in issues],
+                confidence=prediction["confidence"],
+                global_threshold=bundle.get("global_threshold"),
+                outcome=outcome,
+                model_versions={"improved_model_1": prediction["model_name"]},
+                narrator=get_explainer(),
+                # Lets the privacy check confirm each cited n-gram is derivable
+                # from the masked text with the model's own vectorizer; without
+                # it a cruder fallback rejects valid drivers.
+                vectorizers={"improved_model_1": bundle["vectorizer"]})
     except Exception:
         log.exception("explanation failed")
         return {"explanation": None, "record": None, "audit": []}
     if result.error or result.narration is None:
         log.warning("explanation unavailable: %s", result.error)
+        # Record that no explanation was produced and why (Req 3.6). Guarded so
+        # a logging fault can never alter the return value (Req 9.1).
+        try:
+            log.info("explanation not produced",
+                     extra={"step": "explain", "produced": False,
+                            "reason": result.error or "no narration"})
+        except Exception:
+            pass
         return {"explanation": None, "record": result.record, "audit": []}
+    # Record that an explanation was produced (Req 3.6); guarded (Req 9.1).
+    try:
+        log.info("explanation produced",
+                 extra={"step": "explain", "produced": True})
+    except Exception:
+        pass
     return {"explanation": result.narration.explanation,
             "record": result.record, "audit": result.narration.audit}
 
@@ -350,11 +481,28 @@ def render_why_panel(record: dict, prediction: dict) -> None:
             st.write(expl.agent_summary)
             sec = entry["record"].sections["improved_model_1"]
             drivers = sec.drivers[:AGENT_DRIVERS_SHOWN]
-            if drivers:
-                st.markdown("**Top team drivers (Improved Model 1)**")
-                for d in drivers:
-                    name = d.text or d.label or d.kind
-                    st.markdown(f"- {name}: {d.contribution:+.3f}")
+            # Show the phrases that pushed the routing toward (or away from)
+            # the chosen team as readable words, not raw feature labels. The
+            # vectorizer prefixes (word__/char__) are stripped, char n-grams
+            # are hidden, and the signed weight becomes a plain direction.
+            phrases = []
+            for d in drivers:
+                label = (d.text or d.label or "")
+                if label.startswith("char__"):
+                    continue
+                phrase = label.removeprefix("word__").strip()
+                if not phrase:
+                    continue
+                direction = "supports" if d.contribution >= 0 else "counts against"
+                phrases.append((phrase, direction))
+            if phrases:
+                st.markdown("**What influenced this routing**")
+                supports = [p for p, dirn in phrases if dirn == "supports"]
+                against = [p for p, dirn in phrases if dirn == "counts against"]
+                if supports:
+                    st.markdown("Supports this team: " + ", ".join(f"*{p}*" for p in supports))
+                if against:
+                    st.markdown("Counts against: " + ", ".join(f"*{p}*" for p in against))
 
 
 def empty_preview() -> str:

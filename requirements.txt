@@ -9,3 +9,4 @@ streamlit
 supabase
 pydantic>=2
 httpx
+langchain-groq

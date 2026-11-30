@@ -12,6 +12,9 @@ from typing import Any, Mapping
 
 from src.explain.explainers import NOMINAL, skipped_section
 from src.explain.record import Absent, Section, make_section
+from src.obs import logsetup
+
+_log = logsetup.get_logger(__name__)
 
 __all__ = ["COPIED_KEYS", "NOT_RETURNED", "NO_CHOICE", "SKIP_STREAMLIT",
            "SKIP_NOT_CONSULTED", "record_agentic"]
@@ -50,6 +53,11 @@ def record_agentic(agentic: Mapping[str, Any] | None, serving_path: str,
     ``pre_llm_team`` is the team chosen before the LLM stage
     (``Decision.candidates[0]``), which ``team_confidence`` refers to (F9).
     """
+    try:
+        _log.debug("recording agentic section",
+                   extra={"step": "explain_agentic", "serving_path": serving_path})
+    except Exception:
+        pass
     if serving_path == "streamlit":
         return skipped_section(_NAME, SKIP_STREAMLIT)
     if serving_path != "platform":
@@ -80,5 +88,11 @@ def record_agentic(agentic: Mapping[str, Any] | None, serving_path: str,
             details["team_confidence_refers_to"] = pre_llm_team
 
     method, technique = NOMINAL[_NAME]
+    try:
+        _log.debug("recorded agentic section",
+                   extra={"step": "explain_agentic", "team_status": team_status,
+                          "issue_status": issue_status})
+    except Exception:
+        pass
     return make_section(_NAME, status="ok", method=method, technique=technique,
                         details=details)

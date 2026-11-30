@@ -20,6 +20,9 @@ from typing import Any, Mapping, Sequence
 
 from src.explain.explainers import NOMINAL
 from src.explain.record import Absent, RoutingSection, make_section
+from src.obs import logsetup
+
+_log = logsetup.get_logger(__name__)
 
 __all__ = ["RULE", "PlatformDecisionContext", "explain_routing_platform",
            "explain_routing_streamlit", "routing_rule_holds"]
@@ -114,9 +117,20 @@ def explain_routing_streamlit(confidence: float,
 
     The caller passes the threshold read from the loaded bundle (Req 9.5).
     """
+    try:
+        _log.debug("explaining routing (streamlit)",
+                   extra={"step": "explain_routing_streamlit"})
+    except Exception:
+        pass
     thr = _threshold(None, global_threshold, None, R_NO_GLOBAL)
-    return _section({"score": float(confidence), **thr, "rule": RULE,
-                     "pre_rescue_auto": _rule_result(confidence, thr["threshold"])})
+    section = _section({"score": float(confidence), **thr, "rule": RULE,
+                        "pre_rescue_auto": _rule_result(confidence, thr["threshold"])})
+    try:
+        _log.debug("explained routing (streamlit)",
+                   extra={"step": "explain_routing_streamlit"})
+    except Exception:
+        pass
+    return section
 
 
 def _label_shift(d: Any, bundle: Any) -> dict:
@@ -151,6 +165,11 @@ def _agentic(ctx: PlatformDecisionContext, score: float) -> dict:
 
 def explain_routing_platform(ctx: PlatformDecisionContext) -> RoutingSection:
     """Platform path: the bundle's routing rule as applied to ``ctx.decision``."""
+    try:
+        _log.debug("explaining routing (platform)",
+                   extra={"step": "explain_routing_platform"})
+    except Exception:
+        pass
     d, bundle = ctx.decision, ctx.bundle
     missing = list(ctx.missing_models or ())
     degraded = bool(missing) or d.scenario == "degraded"
@@ -184,6 +203,12 @@ def explain_routing_platform(ctx: PlatformDecisionContext) -> RoutingSection:
                                          else Absent(reason=R_NO_FALLBACK))
         details["primary_score"] = score
     details.update(_agentic(ctx, score))
+    try:
+        _log.debug("explained routing (platform)",
+                   extra={"step": "explain_routing_platform",
+                          "scenario": d.scenario, "degraded": degraded})
+    except Exception:
+        pass
     return _section(details)
 
 

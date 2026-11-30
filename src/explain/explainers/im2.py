@@ -17,6 +17,9 @@ from src.ensemble.probs import TEAMS, reorder
 from src.explain.explainers import NOMINAL, error_reason, skipped_section
 from src.explain.record import Driver, Section, Span, make_section
 from src.explain.text import derivable_sentence, fold_redacted, segment
+from src.obs import logsetup
+
+_log = logsetup.get_logger(__name__)
 
 __all__ = ["NAME", "K_DEFAULT", "K_MIN", "K_MAX", "resolve_k", "merge_spans",
            "explain_im2"]
@@ -91,6 +94,10 @@ def explain_im2(classifier, team_classes, encoder, masked_text: str,
     for ``p_full`` only when ``served_embedding_text_is_masked`` is true;
     otherwise the Masked_Text is encoded first in the same batch.
     """
+    try:
+        _log.debug("explaining improved_model_2", extra={"step": "explain_im2"})
+    except Exception:
+        pass
     team_probs = {str(t): float(p) for t, p in served_probs.items()}
     k_eff, k_default = resolve_k(k)
     base = {"chosen_team": chosen_team, "k": _raw_k(k), "k_eff": k_eff,
@@ -141,5 +148,10 @@ def explain_im2(classifier, team_classes, encoder, masked_text: str,
     kept, redacted = fold_redacted(drivers, lambda t: derivable_sentence(t, masked))
     if redacted is not None:
         kept.append(redacted)
+    try:
+        _log.debug("explained improved_model_2",
+                   extra={"step": "explain_im2", "driver_count": len(kept)})
+    except Exception:
+        pass
     return make_section(NAME, status="ok", method=method, technique=technique,
                         drivers=kept, details=details)

@@ -30,6 +30,9 @@ from sklearn.preprocessing import LabelEncoder
 from src.explain.explainers import DEFAULT_N, NOMINAL, select_drivers, validate_n
 from src.explain.record import CALIBRATION_NOTE, Driver, IM1Section, make_section
 from src.explain.text import derivable_ngram, fold_redacted
+from src.obs import logsetup
+
+_log = logsetup.get_logger(__name__)
 
 __all__ = ["NAME", "EXACT_TOL", "UNCALIBRATED_SOURCE", "LinearDiff",
            "linear_diff", "ngram_drivers", "runner_up", "isotonic_trace",
@@ -246,6 +249,10 @@ def explain_im1(vectorizer, hsvm, team_classes: Sequence[str] | None,
     the served issue order for ``chosen_team``; with fewer than two entries
     the order is recomputed with ``hsvm.predict_issue_topk``.
     """
+    try:
+        _log.debug("explaining improved_model_1", extra={"step": "explain_im1"})
+    except Exception:
+        pass
     n = validate_n(NAME, n)
     svc, source = uncalibrated_team_clf(hsvm)
     cal = hsvm.calibrated_team_.calibrated_classifiers_[0]
@@ -293,5 +300,11 @@ def explain_im1(vectorizer, hsvm, team_classes: Sequence[str] | None,
                                      vectorizer, served_issues, n, names)
 
     _, technique = NOMINAL[NAME]
+    try:
+        _log.debug("explained improved_model_1",
+                   extra={"step": "explain_im1", "method": diff.method,
+                          "driver_count": len(drivers)})
+    except Exception:
+        pass
     return make_section(NAME, status="ok", method=diff.method, technique=technique,
                         drivers=drivers, details=details)

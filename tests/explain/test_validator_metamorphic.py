@@ -115,7 +115,7 @@ FIELDS = st.sampled_from(("consumer_summary", "agent_summary"))
 def test_foreign_team_id_rejected(b, data):
     """**Validates: Requirements 13.1, 13.9**"""
     foreign = data.draw(st.sampled_from(b.foreign_teams()))
-    n = edit(b.n, "agent_summary", f"chosen team {b.team_id}", f"chosen team {foreign}")
+    n = edit(b.n, "agent_summary", f"the {b.team_id}", f"the {foreign}")
     assert ("team_mention", foreign) in failed(b, n)
 
 

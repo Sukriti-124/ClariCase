@@ -39,6 +39,9 @@ from src.explain.narration import (AGENT_MAX, CONSUMER_MAX, FACTS_MAX, PATH_MAX,
                                    CitedFact, Explanation, Narration,
                                    ValidationFailure, ValidationSummary)
 from src.explain.record import DecisionRecord, canonical_json, hash_view
+from src.obs import logsetup
+
+_log = logsetup.get_logger(__name__)
 
 __all__ = ["SummaryFacts", "summary_facts", "consumer_summary", "agent_summary",
            "template_narration", "template_explanation", "format_fixed",
@@ -268,7 +271,10 @@ def _driver_phrases(line: _Line, drivers: Any, base: str) -> list[str]:
 
 def _drivers_clause(line: _Line, drivers: Any, base: str, title: str = "drivers") -> str:
     phrases = _driver_phrases(line, drivers, base)
-    return f"{title}: " + ", ".join(phrases) if phrases else ""
+    if not phrases:
+        return ""
+    lead = "driven by phrases like" if title == "drivers" else title
+    return f"{lead} " + ", ".join(phrases)
 
 
 def _team(line: _Line, path: str, v: Any) -> str | None:
@@ -503,21 +509,26 @@ def _outcome_line(outcome: dict, *, minimal: bool = False) -> _Line:
     teams = _tables()[0]
     id_ok = _safe_team_id(tid)
     name_ok = (teams.get(tid) == tname) or _safe_free_text(tname)
-    if id_ok or not name_ok:
+    # The validator matches the chosen team by its id collapsed with
+    # re.sub(r"\\s+", " ").strip(), or by its name. A id that is only
+    # whitespace (including unicode NEL/NBSP) strips to empty and cannot be
+    # matched, so in that case the team must be named instead (Req 13.7).
+    id_matchable = bool(re.sub(r"\\s+", " ", tid).strip()) if isinstance(tid, str) else False
+    if (id_ok or not name_ok) and id_matchable:
         ref = tid if tid in teams else _one_line(tid).strip() or tid
         line.fact("outcome.chosen_team.id", tid)
         if name_ok:
             ref += f" ({tname.strip()})"
             line.fact("outcome.chosen_team.name", tname)
     else:
-        ref = tname.strip()
+        ref = tname.strip() or (_one_line(tid).strip() or tid)
         line.fact("outcome.chosen_team.name", tname)
     verb = "auto-routed to" if outcome["auto_route"] else "sent to human review for"
     line.fact("outcome.route", outcome["route"])
-    text = f"Outcome: the complaint was {verb} chosen team {ref}"
+    text = f"This complaint was {verb} the {ref}"
     if not minimal:
         line.fact("outcome.scenario", outcome["scenario"])
-        text += f"; scenario {outcome['scenario']}; issue order {outcome['issue_order']}"
+        text += "."
         issues = []
         labels = _tables()[1]
         for i, iss in enumerate(outcome.get("top_issues") or []):
@@ -533,8 +544,8 @@ def _outcome_line(outcome: dict, *, minimal: bool = False) -> _Line:
                 bits.append(line.num(f"{p}.prob", iss["prob"]))
             issues.append(" ".join(bits))
         if issues:
-            text += "; top issues: " + ", ".join(issues)
-    line.parts.append(text + ".")
+            text += " The most likely issues identified were: " + "; ".join(issues) + "."
+    line.parts.append(text if text.endswith(".") else text + ".")
     return line
 
 
@@ -604,7 +615,17 @@ def agent_summary(record: DecisionRecord | dict) -> str:
 
 def template_narration(record: DecisionRecord | dict) -> Narration:
     """The deterministic Narration for ``record`` (Req 14.1, 14.2)."""
+    try:
+        _log.debug("building template narration",
+                   extra={"step": "template_narration"})
+    except Exception:
+        pass
     consumer, agent, facts = _build(_canonical(record))
+    try:
+        _log.debug("built template narration",
+                   extra={"step": "template_narration", "fact_count": len(facts)})
+    except Exception:
+        pass
     return Narration(consumer_summary=consumer, agent_summary=agent, cited_facts=facts)
 
 
@@ -641,6 +662,11 @@ def template_explanation(record: DecisionRecord | dict, reason: str,
     the record (SHA-256 of the canonical hash view, and the record's own
     ``created_at``), so the template never reads a clock.
     """
+    try:
+        _log.debug("building template explanation",
+                   extra={"step": "template_explanation"})
+    except Exception:
+        pass
     rec = _canonical(record)
     narration = template_narration(rec)
     if record_hash is None:
@@ -648,6 +674,12 @@ def template_explanation(record: DecisionRecord | dict, reason: str,
             canonical_json(hash_view(rec)).encode("utf-8")).hexdigest()
     if created_at is None:
         created_at = str(rec.get("created_at", ""))
+    try:
+        _log.debug("built template explanation",
+                   extra={"step": "template_explanation",
+                          "fallback_reason": _fallback_reason(reason)})
+    except Exception:
+        pass
     return Explanation(
         consumer_summary=narration.consumer_summary,
         agent_summary=narration.agent_summary,

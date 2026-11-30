@@ -23,6 +23,10 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Mapping
 
+from src.obs import logsetup
+
+_log = logsetup.get_logger(__name__)
+
 TABLES_VERSION = 1
 TABLES_PATH = Path(__file__).with_name("label_tables.json")
 _ROOT = Path(__file__).resolve().parents[2]
@@ -119,9 +123,23 @@ def tables_from_json(path: Path = TABLES_PATH) -> LabelTables:
 def load_tables() -> LabelTables:
     """Read ``label_tables.json``; fall back to the CSVs if it cannot be read."""
     try:
-        return tables_from_json()
+        _log.debug("loading label tables", extra={"step": "labels_load"})
+    except Exception:
+        pass
+    try:
+        tables = tables_from_json()
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return tables_from_csv()
+        tables = tables_from_csv()
+    try:
+        _log.debug(
+            "loaded label tables",
+            extra={"step": "labels_load", "source": tables.source,
+                   "team_count": len(tables.teams),
+                   "issue_count": len(tables.issues)},
+        )
+    except Exception:
+        pass
+    return tables
 
 
 def team_names() -> Mapping[str, str]:

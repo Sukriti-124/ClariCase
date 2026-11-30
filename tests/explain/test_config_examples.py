@@ -15,7 +15,7 @@ from src.explain import config as C
 
 def test_defaults_with_empty_environment():
     cfg = C.load_config({})
-    assert cfg.backend == "openai_compat"
+    assert cfg.backend == "groq"
     assert cfg.base_url == "https://api.groq.com/openai/v1"
     assert cfg.model == "llama-3.3-70b-versatile"
     assert cfg.timeout_s == 30.0
@@ -26,9 +26,9 @@ def test_defaults_with_empty_environment():
     assert cfg.mock_mode == "faithful"
     assert cfg.mock_delay_s == 0.0
     assert set(cfg.sources.values()) == {"default"}
-    # openai_compat without a key disables the Narrator
+    # groq without a key disables the Narrator
     assert not cfg.enabled
-    assert cfg.invalid == (("api_key", "required when backend is openai_compat"),)
+    assert cfg.invalid == (("api_key", "required when backend is groq"),)
 
 
 def test_mock_backend_without_key_is_enabled():
@@ -76,7 +76,7 @@ def test_foreign_variables_are_ignored():
     env = {"EXPLAIN_BACKEND": "mock", "AGENTIC_MODEL": "other", "AIC_BACKEND": "x",
            "GROQ_API_KEY": "k1", "OPENAI_API_KEY": "k2", "AGENTIC_TIMEOUT_S": "5"}
     assert C.load_config(env) == C.load_config({"EXPLAIN_BACKEND": "mock"})
-    # GROQ_API_KEY does not satisfy the openai_compat key requirement
+    # GROQ_API_KEY does not satisfy the groq backend key requirement
     assert not C.load_config({"GROQ_API_KEY": "k1"}).enabled
 
 
@@ -130,7 +130,7 @@ def test_log_startup_never_logs_secrets(caplog):
     with caplog.at_level(logging.INFO, logger="test.explain.config"):
         C.log_startup(cfg, log)
     text = caplog.text
-    for needle in ("openai_compat", "https://api.groq.com/openai/v1",
+    for needle in ("groq", "https://api.groq.com/openai/v1",
                    "llama-3.3-70b-versatile", "timeout_s", "env", "default",
                    "EXPLAIN_TIMEOUT_S"):
         assert needle in text

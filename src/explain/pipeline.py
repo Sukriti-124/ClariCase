@@ -16,9 +16,10 @@ that section's ``error`` (Req 1.4). Nothing here changes the served decision.
 """
 from __future__ import annotations
 
-import logging
 from dataclasses import dataclass
 from typing import Any, Mapping
+
+from src.obs import logsetup
 
 from src.explain.builder import BuildError, build_record
 from src.explain.explainers import error_section, run_explainer, skipped_section
@@ -33,7 +34,10 @@ from src.explain.narrator import NarrationOutcome, Narrator
 from src.explain.record import DecisionRecord, Outcome, Section
 from src.explain.store import ExplanationStore
 
-log = logging.getLogger(__name__)
+# Shared pipeline logger so explain lines land in the same files as the rest of
+# the pipeline (Req 3.6). ``log`` keeps its name for the existing warning calls.
+logger = logsetup.get_logger(__name__)
+log = logger
 
 __all__ = ["ExplainResult", "UpstreamFailure", "UPSTREAM_SERVICES",
            "explain_streamlit", "explain_platform", "narrate_and_store"]
@@ -60,6 +64,52 @@ class ExplainResult:
     error: str | None = None
 
 
+def _scenario(outcome: Outcome | Mapping) -> str | None:
+    """Routing scenario for logging, from an ``Outcome`` or a mapping (Req 3.6).
+
+    Never raises: logging must not change behaviour (Req 9.2), so an unexpected
+    shape yields ``None`` rather than an error.
+    """
+    try:
+        if isinstance(outcome, Outcome):
+            return outcome.scenario
+        return outcome.get("scenario") if isinstance(outcome, Mapping) else None
+    except Exception:
+        return None
+
+
+def _log_explain_result(result: ExplainResult) -> None:
+    """Log whether the record built and the outcome of the explain (Req 3.6).
+
+    The outcome is one of ``narrated`` (an explanation was produced),
+    ``template_fallback`` (the record built but the template raised, so only the
+    fallback error is set), or ``error`` (the record build failed). Guarded so a
+    logging fault can never affect the returned result (Req 9.1, 9.2); no
+    complaint content or secret is logged.
+    """
+    try:
+        record_built = result.record is not None
+        if result.narration is not None:
+            outcome = "narrated"
+        elif record_built and result.error is not None:
+            outcome = "template_fallback"
+        elif result.error is not None:
+            outcome = "error"
+        else:
+            outcome = "none"
+        logger.info(
+            "explain complete",
+            extra={
+                "step": "explain",
+                "record_built": record_built,
+                "outcome": outcome,
+                "error": result.error,
+            },
+        )
+    except Exception:
+        pass
+
+
 # --------------------------------------------------------------------------
 # Streamlit
 # --------------------------------------------------------------------------
@@ -73,22 +123,35 @@ def explain_streamlit(*, request_id: str, raw_text: str, masked_text: str,
                       n: int | None = None, timings: Mapping[str, int] | None = None,
                       vectorizers: Mapping[str, Any] | None = None) -> ExplainResult:
     """Explain one Streamlit prediction (IM1 + Routing; the rest are skipped)."""
-    chosen = outcome.chosen_team.id if isinstance(outcome, Outcome) \
-        else outcome["chosen_team"]["id"]
-    kw = {} if n is None else {"n": n}
-    sections = {
-        "improved_model_1": run_explainer(
-            "improved_model_1", explain_im1, vectorizer, hsvm, team_classes,
-            raw_text, masked_text, chosen, served_issues, **kw),
-        "routing": run_explainer("routing", explain_routing_streamlit,
-                                 confidence, global_threshold),
-    }
-    deadline = narrator.clock() + narrator.cfg.deadline_s("streamlit")
-    return narrate_and_store(
-        store=store, narrator=narrator, request_id=request_id,
-        serving_path="streamlit", model_versions=model_versions, outcome=outcome,
-        sections=sections, raw_text=raw_text, masked_text=masked_text,
-        deadline=deadline, timings=timings, vectorizers=vectorizers)
+    # Additive logging only (Req 3.6, 7.1). The whole explain is one timed step;
+    # ``log_step`` records its duration and re-raises any unexpected error with
+    # the step name and correlation id, without changing behaviour (Req 9.2).
+    with logsetup.log_step(
+        logger,
+        "explain",
+        serving_path="streamlit",
+        scenario=_scenario(outcome),
+        audiences=list(narrator.cfg.audiences),
+    ):
+        chosen = outcome.chosen_team.id if isinstance(outcome, Outcome) \
+            else outcome["chosen_team"]["id"]
+        kw = {} if n is None else {"n": n}
+        sections = {
+            "improved_model_1": run_explainer(
+                "improved_model_1", explain_im1, vectorizer, hsvm, team_classes,
+                raw_text, masked_text, chosen, served_issues, **kw),
+            "routing": run_explainer("routing", explain_routing_streamlit,
+                                     confidence, global_threshold),
+        }
+        deadline = narrator.clock() + narrator.cfg.deadline_s("streamlit")
+        result = narrate_and_store(
+            store=store, narrator=narrator, request_id=request_id,
+            serving_path="streamlit", model_versions=model_versions,
+            outcome=outcome, sections=sections, raw_text=raw_text,
+            masked_text=masked_text, deadline=deadline, timings=timings,
+            vectorizers=vectorizers)
+        _log_explain_result(result)
+        return result
 
 
 # --------------------------------------------------------------------------

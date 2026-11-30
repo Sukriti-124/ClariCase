@@ -29,7 +29,13 @@ from __future__ import annotations
 import re
 from typing import Iterable, NamedTuple
 
+from src.obs import logsetup
+
 __all__ = ["mask", "scan", "Finding", "REDACTION", "DATE_REDACTION"]
+
+# Child of the shared ``claricase`` logger (Req 1.4). Obtained at import without
+# side effects: ``get_logger`` only names a logger, it never configures handlers.
+_log = logsetup.get_logger(__name__)
 
 REDACTION = "XXXX"
 DATE_REDACTION = "XX/XX/XXXX"
@@ -163,9 +169,15 @@ def mask(text: str) -> str:
     if not text:
         return text
     replacement = {kind: rep for kind, _, rep in _RULES}
+    spans = _spans(text)
+    # DEBUG only, and a count alone: never the matched values or the text, so a
+    # log line can never become a new place personal data leaks (Req 3.2, 6.1).
+    # INFO-level masking is left to the caller so mask() stays quiet in the bulk
+    # loops that call it per row.
+    _log.debug("masked complaint", extra={"redactions": len(spans)})
     out = text
     # Right to left, so earlier offsets stay valid as the string changes.
-    for f in reversed(_spans(text)):
+    for f in reversed(spans):
         out = out[:f.start] + replacement[f.kind] + out[f.end:]
     return out
 

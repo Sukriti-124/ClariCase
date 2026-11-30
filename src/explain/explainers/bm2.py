@@ -23,6 +23,9 @@ from src.explain.explainers import (DEFAULT_N, NOMINAL, select_drivers,
                                     validate_n)
 from src.explain.record import BM2Section, Driver, make_section
 from src.explain.text import derivable_ngram, fold_redacted
+from src.obs import logsetup
+
+_log = logsetup.get_logger(__name__)
 
 __all__ = ["NAME", "EXACT_TOL", "NO_MATCH_NOTE", "EXPLAINS", "inner_pipeline",
            "explain_bm2"]
@@ -53,6 +56,10 @@ def explain_bm2(calibrated, text: str, masked_text: str, chosen_team: str,
     of n-gram Drivers is checked against it, F6). ``feature_names`` may be
     passed in to avoid recomputing ``get_feature_names_out()`` per request.
     """
+    try:
+        _log.debug("explaining baseline_model_2", extra={"step": "explain_bm2"})
+    except Exception:
+        pass
     n = validate_n(NAME, n)
     pipe = inner_pipeline(calibrated)
     tfidf = pipe.named_steps["tfidf"]
@@ -108,5 +115,11 @@ def explain_bm2(calibrated, text: str, masked_text: str, chosen_team: str,
             details["redacted_contribution"] = redacted.contribution
 
     _, technique = NOMINAL[NAME]
+    try:
+        _log.debug("explained baseline_model_2",
+                   extra={"step": "explain_bm2", "method": method,
+                          "driver_count": len(drivers)})
+    except Exception:
+        pass
     return make_section(NAME, status="ok", method=method, technique=technique,
                         drivers=drivers, details=details)

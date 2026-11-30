@@ -14,17 +14,17 @@ import im1``); importing this package pulls in no model code.
 """
 from __future__ import annotations
 
-import logging
 import math
 from typing import Any, Callable, Sequence
 
 from src.explain.record import SECTION_MODELS, SECTION_NAMES, Driver, Section, make_section
+from src.obs import logsetup
 
 __all__ = ["SECTION_NAMES", "NOMINAL", "N_RANGE", "DEFAULT_N", "validate_n",
            "skipped_section", "error_section", "error_reason", "run_explainer",
            "select_drivers"]
 
-log = logging.getLogger(__name__)
+log = logsetup.get_logger(__name__)
 
 NOMINAL: dict[str, tuple[str, str]] = {
     "improved_model_1": ("exact", "linear"),
@@ -105,11 +105,21 @@ def run_explainer(name: str, fn: Callable[..., Section], *args: Any, **kw: Any) 
     Never re-raises.
     """
     try:
+        log.debug("running explainer", extra={"step": "run_explainer", "section": name})
+    except Exception:
+        pass
+    try:
         result = fn(*args, **kw)
         expected = SECTION_MODELS[name]
         if not isinstance(result, expected):
             raise TypeError(f"{name} explainer returned {type(result).__name__}, "
                             f"expected {expected.__name__}")
+        try:
+            log.debug("explainer complete",
+                      extra={"step": "run_explainer", "section": name,
+                             "status": getattr(result, "status", None)})
+        except Exception:
+            pass
         return result
     except Exception as exc:
         log.warning("explainer %s failed: %s", name, type(exc).__name__)

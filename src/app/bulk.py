@@ -16,6 +16,11 @@ import pandas as pd
 
 from src.app.pii import mask
 from src.app.storage import build_record
+from src.obs import logsetup
+
+# Child of the shared ``claricase`` logger (Req 1.4). Obtained at import without
+# side effects: ``get_logger`` only names a logger, it never configures handlers.
+_log = logsetup.get_logger(__name__)
 
 MAX_ROWS = 2000
 MIN_WORDS = 5
@@ -50,6 +55,9 @@ def excel_supported() -> bool:
 
 def read_upload(name: str, data: bytes) -> pd.DataFrame:
     """Parse an uploaded file into a DataFrame of strings."""
+    # Log the upload by file name only; the bytes (which hold complaint text)
+    # are never logged so raw content can never leak (Req 6.1, 6.2, 8.1).
+    _log.info("bulk upload received", extra={"file_name": name})
     lower = name.lower()
     try:
         if lower.endswith((".xlsx", ".xls")):
@@ -60,18 +68,36 @@ def read_upload(name: str, data: bytes) -> pd.DataFrame:
         else:
             df = pd.read_csv(io.BytesIO(data), dtype=str,
                              keep_default_na=False, encoding_errors="replace")
-    except BulkError:
+    except BulkError as exc:
+        # Log the user-facing reason (count/format only, never file content).
+        _log.warning("bulk upload rejected",
+                     extra={"file_name": name, "reason": str(exc)})
         raise
     except Exception as exc:
-        raise BulkError("We couldn't read this file. Please upload a CSV "
-                        "with one complaint per row.") from exc
+        err = BulkError("We couldn't read this file. Please upload a CSV "
+                        "with one complaint per row.")
+        _log.warning("bulk upload rejected",
+                     extra={"file_name": name, "reason": str(err),
+                            "exc_type": type(exc).__name__})
+        raise err from exc
     df = df.fillna("")
     df.columns = [str(c).strip() for c in df.columns]
     if df.empty or not len(df.columns):
-        raise BulkError("This file has no rows.")
+        err = BulkError("This file has no rows.")
+        _log.warning("bulk upload rejected",
+                     extra={"file_name": name, "reason": str(err)})
+        raise err
     if len(df) > MAX_ROWS:
-        raise BulkError(f"This file has {len(df):,} rows. Please upload at "
+        err = BulkError(f"This file has {len(df):,} rows. Please upload at "
                         f"most {MAX_ROWS:,} at a time.")
+        _log.warning("bulk upload rejected",
+                     extra={"file_name": name, "reason": str(err),
+                            "rows": len(df)})
+        raise err
+    # Parsed shape only: row and column counts, never any cell value (Req 8.1).
+    _log.info("bulk upload parsed",
+              extra={"file_name": name, "rows": len(df),
+                     "columns": len(df.columns)})
     return df
 
 
@@ -120,6 +146,9 @@ def route_rows(texts: list[str], refs: list[str] | None,
     """
     records, results, skipped = [], [], []
     total = len(texts)
+    # Batch start: the row count only, never any row content (Req 8.1, 8.4).
+    _log.info("bulk routing started", extra={"total": total})
+    errors = 0
     for i, raw in enumerate(texts):
         ref = (refs[i] if refs else "") or ""
         text = str(raw).strip()
@@ -127,7 +156,22 @@ def route_rows(texts: list[str], refs: list[str] | None,
             skipped.append({"row": i + 1, "reference": ref})
         else:
             masked = mask(text)
-            prediction = predict_fn(masked)
+            try:
+                prediction = predict_fn(masked)
+            except Exception as exc:
+                # Per-row detail is limited to errors so a large batch is never
+                # flooded with one line per row (Req 8.4). The row number locates
+                # the failure; exc_info gives the human log a traceback and the
+                # JSON log an exc_type/exc_message (Req 7.1, 7.4). The batch keeps
+                # going so one bad row cannot abort the rest (Req 8.4).
+                errors += 1
+                _log.error("bulk row prediction failed", exc_info=True,
+                           extra={"row": i + 1,
+                                  "exc_type": type(exc).__name__,
+                                  "exc_message": str(exc)})
+                if on_progress is not None:
+                    on_progress(i + 1, total)
+                continue
             record = build_record(masked, prediction)
             records.append(record)
             results.append({
@@ -142,6 +186,15 @@ def route_rows(texts: list[str], refs: list[str] | None,
             })
         if on_progress is not None:
             on_progress(i + 1, total)
+    # End summary: totals only, so the batch is traceable without per-row lines
+    # (Req 8.3, 8.4). ``auto`` counts rows routed automatically; ``review`` the
+    # rest that were routed; ``skipped`` the too-short rows; ``errors`` the rows
+    # whose prediction raised.
+    auto = sum(r["status"] == "Routed" for r in results)
+    _log.info("bulk routing complete",
+              extra={"total": total, "routed": len(results), "auto": auto,
+                     "review": len(results) - auto, "skipped": len(skipped),
+                     "errors": errors})
     return records, results, skipped
 
 
