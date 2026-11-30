@@ -11,7 +11,7 @@ import os
 import streamlit as st
 from streamlit.errors import StreamlitAPIException
 
-from src.app import eda
+from src.app import eda, routes
 from src.app.storage import make_store
 
 CACHE_TTL_S = 60
@@ -80,35 +80,20 @@ def nav_slot():
                         horizontal_alignment="right")
 
 
-def _registered_path(filename: str) -> str | None:
-    """The script path Streamlit registered for pages/<filename>.
-
-    st.page_link matches on that exact path. Building it from a relative
-    "pages/x.py" fails on Streamlit Cloud, whose newer Streamlit resolves the
-    entrypoint folder differently, so ask the page registry instead."""
-    try:
-        from streamlit.runtime.scriptrunner import get_script_run_ctx
-        ctx = get_script_run_ctx()
-        for info in ctx.pages_manager.get_pages().values():
-            path = info.get("script_path") or ""
-            if os.path.basename(path) == filename:
-                return path
-    except Exception:
-        pass
-    return None
+_ROUTES = {"admin.py": routes.admin, "review.py": routes.review}
 
 
 def page_link(page: str, label: str, icon: str | None = None) -> None:
-    """st.page_link that cannot crash the page.
+    """Link to another admin page without losing the sign-in.
 
-    Prefers the registered path (keeps the sign-in, no reload). If Streamlit
-    still cannot match it, falls back to a plain link to the page's URL; that
-    reloads the app, so the admin may have to sign in again."""
-    target = _registered_path(os.path.basename(page)) or page
+    Links go to the Page objects registered in src/app/routes.py, so no file
+    path has to be matched. If that still fails, a plain link is shown
+    instead of crashing; it reloads the app, so the admin signs in again."""
+    name = os.path.basename(page)
     try:
-        st.page_link(target, label=label, icon=icon)
-    except StreamlitAPIException:
-        url = os.path.splitext(os.path.basename(page))[0]
+        st.page_link(_ROUTES[name](), label=label, icon=icon)
+    except (StreamlitAPIException, KeyError):
+        url = os.path.splitext(name)[0]
         html_block(f'<a class="cc-navlink" href="{url}" target="_self">'
                    f'{html.escape(label)}</a>')
 
