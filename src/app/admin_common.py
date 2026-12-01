@@ -5,11 +5,13 @@ because the flag lives in st.session_state."""
 from __future__ import annotations
 
 import hmac
+import html
 import os
 
 import streamlit as st
+from streamlit.errors import StreamlitAPIException
 
-from src.app import eda
+from src.app import eda, routes
 from src.app.storage import make_store
 
 CACHE_TTL_S = 60
@@ -78,9 +80,27 @@ def nav_slot():
                         horizontal_alignment="right")
 
 
+_ROUTES = {"admin.py": routes.admin, "review.py": routes.review}
+
+
+def page_link(page: str, label: str, icon: str | None = None) -> None:
+    """Link to another admin page without losing the sign-in.
+
+    Links go to the Page objects registered in src/app/routes.py, so no file
+    path has to be matched. If that still fails, a plain link is shown
+    instead of crashing; it reloads the app, so the admin signs in again."""
+    name = os.path.basename(page)
+    try:
+        st.page_link(_ROUTES[name](), label=label, icon=icon)
+    except (StreamlitAPIException, KeyError):
+        url = os.path.splitext(name)[0]
+        html_block(f'<a class="cc-navlink" href="{url}" target="_self">'
+                   f'{html.escape(label)}</a>')
+
+
 def nav(slot, pending: int | None = None) -> None:
     with slot:
         for page, label in PAGES:
             if page.endswith("review.py") and pending:
                 label = f"{label} · {pending:,}"
-            st.page_link(page, label=label)
+            page_link(page, label)
